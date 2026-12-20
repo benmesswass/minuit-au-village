@@ -32,7 +32,8 @@ function createApp({ logger = createLogger({ level: process.env.LOG_LEVEL || 'in
     res.json({ ok: true, uptimeSec: Math.round((Date.now() - startedAt) / 1000), ...service.stats(), counters: metrics.snapshot() });
   });
   app.get('/api/roles', (req, res) => res.json(publicRoles()));
-  app.use(express.static(PUBLIC_DIR, { index: 'index.html', maxAge: '10m' }));
+  // max-age=0 + ETag : le navigateur revalide à chaque chargement, donc jamais d'ancienne version après un déploiement.
+  app.use(express.static(PUBLIC_DIR, { index: 'index.html', maxAge: 0 }));
   app.get('/r/:code', (req, res) => res.sendFile(path.join(PUBLIC_DIR, 'index.html')));
   app.use((req, res) => res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Page introuvable.' } }));
   // eslint-disable-next-line no-unused-vars
