@@ -74,25 +74,40 @@
       const vs = speechSynthesis.getVoices();
       return vs.find((v) => /^fr[-_]FR/i.test(v.lang)) || vs.find((v) => /^fr/i.test(v.lang)) || null;
     },
-    speak(text) {
+    // Lit un texte. `now` = appelé directement par un toucher (exigé par iOS pour la 1re lecture) :
+    // on parle tout de suite, sans délai. Sinon, on coupe proprement la phrase en cours avant de parler,
+    // car Safari ignore une phrase lancée juste après un cancel().
+    speak(text, { now = false, onResult = null } = {}) {
       if (!this.supported || !this.enabled()) return;
       try {
-        speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        u.lang = 'fr-FR';
-        u.rate = 0.95;
-        const v = this.pick();
-        if (v) u.voice = v;
-        speechSynthesis.speak(u);
-      } catch { /* voix indisponible : le jeu continue sans */ }
+        const go = () => {
+          const u = new SpeechSynthesisUtterance(text);
+          u.lang = 'fr-FR';
+          u.rate = 0.95;
+          u.volume = 1;
+          const v = this.pick();
+          if (v) u.voice = v;
+          let done = false;
+          const report = (ok) => { if (!done) { done = true; onResult?.(ok); } };
+          u.onstart = () => report(true);
+          u.onerror = (e) => { console.warn('narrateur :', e.error); report(false); };
+          if (onResult) setTimeout(() => report(false), 4000);
+          speechSynthesis.resume(); // Chrome reste parfois bloqué en pause
+          speechSynthesis.speak(u);
+          this.unlocked = true;
+        };
+        const busy = speechSynthesis.speaking || speechSynthesis.pending;
+        if (busy) speechSynthesis.cancel();
+        if (busy && !now) setTimeout(go, 150);
+        else go();
+      } catch { onResult?.(false); }
     },
-    // iOS n'autorise la voix qu'après un geste : on la « débloque » au premier toucher.
+    // iOS n'autorise la voix qu'après un toucher : au premier toucher (s'il n'a pas déjà fait parler),
+    // on lance une phrase vide pour la « débloquer ».
     unlock() {
       if (this.unlocked || !this.supported || !this.enabled()) return;
       try {
-        const u = new SpeechSynthesisUtterance(' ');
-        u.volume = 0;
-        speechSynthesis.speak(u);
+        speechSynthesis.speak(new SpeechSynthesisUtterance(''));
         this.unlocked = true;
       } catch { /* idem */ }
     },
@@ -664,13 +679,18 @@
     resetScores: () => send('scores:reset'),
     voiceToggle: () => {
       voice.set(!voice.enabled());
-      voice.unlocked = false;
-      voice.unlock();
+      if (voice.enabled()) voice.speak('Narrateur activé.', { now: true });
       render();
     },
     voiceTest: () => {
       if (!voice.enabled()) voice.set(true);
-      voice.speak('Bienvenue à Minuit au Village. La nuit va bientôt tomber.');
+      toast('Test de la voix…');
+      voice.speak('Bienvenue à Minuit au Village. La nuit va bientôt tomber.', {
+        now: true,
+        onResult: (ok) => {
+          if (!ok) toast('Aucun son : monte le volume, désactive le mode silencieux, ou ouvre le lien dans Safari ou Chrome (pas dans WhatsApp).');
+        },
+      });
       render();
     },
   };
@@ -705,7 +725,8 @@
     } catch { /* refusé : sans gravité */ }
   }
   document.addEventListener('click', keepAwake);
-  document.addEventListener('click', () => voice.unlock(), true);
+  // Après les boutons (phase de bouillonnement) : si un bouton a déjà fait parler, rien à débloquer.
+  document.addEventListener('click', () => voice.unlock());
   document.addEventListener('visibilitychange', keepAwake);
 
   // ---------- temps réel ----------
