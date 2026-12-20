@@ -76,6 +76,7 @@ function registerSocketApi({ io, service, logger, metrics }) {
     on('vote:cast', (p) => service.castVote(...session(), v.playerId(p.playerId)));
     on('vote:close', () => service.closeVote(...session()));
     on('game:reset', () => service.resetToLobby(...session()));
+    on('scores:reset', () => service.resetScores(...session()));
 
     socket.on('disconnect', () => {
       const { code, playerId } = socket.data;

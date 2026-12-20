@@ -96,6 +96,7 @@ function createRoomService({
   function removePlayer(room, id) {
     room.players.delete(id);
     room.order = room.order.filter((x) => x !== id);
+    delete room.scores[id];
   }
 
   function refreshAutoRoles(room) {
@@ -156,6 +157,7 @@ function createRoomService({
       night: null,
       result: null,
       timers: {},
+      scores: {}, // classement de la soirée : { playerId: { wins, games } }
     };
     const player = addPlayer(room, name, socketId);
     room.hostId = player.id;
@@ -396,6 +398,11 @@ function createRoomService({
   function finish(room) {
     clearTimer(room, 'phase');
     room.result = engine.resolve(room.game);
+    for (const id of room.game.players) {
+      const score = room.scores[id] || (room.scores[id] = { wins: 0, games: 0 });
+      score.games += 1;
+      if (room.result.winners.includes(id)) score.wins += 1;
+    }
     room.phase = 'results';
     room.phaseEndsAt = null;
     metrics.inc('games_finished');
@@ -405,6 +412,15 @@ function createRoomService({
       teams: room.result.teams,
       votes: Object.keys(room.game.votes).length,
     });
+    changed(room);
+  }
+
+  function resetScores(code, id) {
+    const room = mustRoom(code);
+    requireHost(room, id);
+    requirePhase(room, 'lobby', 'results');
+    room.scores = {};
+    logger.info('room.scores_reset', { room: code });
     changed(room);
   }
 
@@ -451,6 +467,7 @@ function createRoomService({
       rolesAuto: room.rolesAuto,
       settings: room.settings,
       settingChoices: SETTING_CHOICES,
+      scores: room.scores,
       game: null,
     };
     if (!g) return view;
@@ -503,7 +520,7 @@ function createRoomService({
   return {
     createRoom, joinRoom, leave, disconnect,
     setRoles, useSuggestedRoles, setSettings, kick,
-    startGame, markReady, forceNight, nightAction, endDiscussion, castVote, closeVote, resetToLobby,
+    startGame, markReady, forceNight, nightAction, endDiscussion, castVote, closeVote, resetToLobby, resetScores,
     viewFor, getRoom: (code) => rooms.get(code), sweep, stats, shutdown,
   };
 }

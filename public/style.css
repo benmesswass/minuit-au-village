@@ -185,6 +185,14 @@ input[type=text]:focus { border-color: var(--moon); outline: none; }
 .chip .ic { width: 24px; height: 24px; }
 .targets.vote .target { min-height: 72px; font-size: 19px; }
 
+/* Classement */
+.scores { list-style: none; padding: 0; display: grid; gap: 6px; }
+.scores li { display: flex; align-items: center; gap: 10px; background: var(--night-2); border-radius: 12px; padding: 8px 12px; min-height: 48px; }
+.rank { width: 28px; height: 28px; border-radius: 50%; background: var(--night-3); display: grid; place-items: center; font-weight: 700; font-size: 14px; flex: none; }
+.rank.top { background: var(--moon); color: var(--bone-ink); }
+.scores b { font-family: var(--display); font-size: 22px; }
+.plus { color: var(--village); font-weight: 700; font-size: 15px; }
+
 /* Résultats */
 .banner { border-radius: 20px; padding: 26px 20px; text-align: center; display: grid; gap: 8px; background: var(--team, var(--night-3)); color: var(--bone-ink); }
 .banner[data-team=loups] { color: #fff; }

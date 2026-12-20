@@ -43,12 +43,65 @@
     ivrogne: "L'Ivrogne se réveille", insomniaque: "L'Insomniaque se réveille",
   };
 
+  const SLEEP = {
+    loup: 'Les loups-garous se rendorment.', sbire: 'Le Sbire se rendort.', macon: 'Les francs-maçons se rendorment.',
+    voyante: 'La Voyante se rendort.', voleur: 'Le Voleur se rendort.', trouble: 'Le Fauteur de troubles se rendort.',
+    ivrogne: "L'Ivrogne se rendort.", insomniaque: "L'Insomniaque se rendort.",
+  };
+  const WIN_SAY = { village: 'du village', loups: 'des loups-garous', tanneur: 'du Tanneur' };
+
   function toast(msg) {
     toastEl.textContent = msg;
     toastEl.classList.add('show');
     clearTimeout(toast.t);
     toast.t = setTimeout(() => toastEl.classList.remove('show'), 3200);
   }
+
+  // ---------- narrateur vocal (synthèse vocale du navigateur) ----------
+  // Un seul téléphone suffit (par défaut celui de l'hôte). Il n'annonce que des infos publiques.
+  const voice = {
+    supported: 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
+    unlocked: false,
+    said: new Set(),
+    enabled() {
+      const v = LS.get('minuit.narrator');
+      if (v === 'on') return true;
+      if (v === 'off') return false;
+      return !!S && S.hostId === S.you;
+    },
+    set(on) { LS.set('minuit.narrator', on ? 'on' : 'off'); },
+    pick() {
+      const vs = speechSynthesis.getVoices();
+      return vs.find((v) => /^fr[-_]FR/i.test(v.lang)) || vs.find((v) => /^fr/i.test(v.lang)) || null;
+    },
+    speak(text) {
+      if (!this.supported || !this.enabled()) return;
+      try {
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = 'fr-FR';
+        u.rate = 0.95;
+        const v = this.pick();
+        if (v) u.voice = v;
+        speechSynthesis.speak(u);
+      } catch { /* voix indisponible : le jeu continue sans */ }
+    },
+    // iOS n'autorise la voix qu'après un geste : on la « débloque » au premier toucher.
+    unlock() {
+      if (this.unlocked || !this.supported || !this.enabled()) return;
+      try {
+        const u = new SpeechSynthesisUtterance(' ');
+        u.volume = 0;
+        speechSynthesis.speak(u);
+        this.unlocked = true;
+      } catch { /* idem */ }
+    },
+    once(key, text) {
+      if (this.said.has(key)) return;
+      this.said.add(key);
+      this.speak(text);
+    },
+  };
 
   // Appel au serveur : { ok, ... } ou { ok:false, error:{code,message} } (affiché en toast).
   function send(event, data = {}, { silent = false } = {}) {
@@ -160,6 +213,11 @@
         <ul class="plist">${S.players.filter((p) => !p.left).map((p) => playerRow(p, host)).join('')}</ul>
         ${n < META.minPlayers ? `<p class="muted small">Il faut au moins ${META.minPlayers} joueurs pour commencer.</p>` : ''}
       </div>
+      ${scoreboard() ? `<div class="section"><div class="spread"><h3>Classement de la soirée</h3><span class="muted small">victoires / parties</span></div>${scoreboard()}
+        ${host ? '<button class="btn ghost block small" data-act="resetScores">Remettre les scores à zéro</button>' : ''}</div>` : ''}
+      <div class="section"><h3>Narrateur vocal</h3>
+        <p class="muted small">Un seul téléphone suffit : il annonce à voix haute les réveils de la nuit, la fin du débat et le résultat. Pose-le au centre, volume à fond.</p>
+        ${voiceBlock()}</div>
       <div class="section">
         <div class="spread"><h3>Cartes</h3><span class="count ${ok ? 'ok' : 'bad'}">${total} / ${need}</span></div>
         <p class="muted small">${n} joueur${n > 1 ? 's' : ''} + 3 cartes au centre.${S.rolesAuto ? ' Composition automatique : elle suit le nombre de joueurs.' : ''}</p>
@@ -209,6 +267,52 @@
     return `<div class="setting"><span>${label}</span><div class="seg">${opts}</div></div>`;
   }
 
+  // Classement : rang partagé en cas d'égalité ; "+1" pour les gagnants de la manche.
+  function scoreboard(highlight = []) {
+    const sc = S.scores || {};
+    const rows = S.players.filter((p) => sc[p.id]?.games).map((p) => ({ p, ...sc[p.id] }))
+      .sort((a, b) => b.wins - a.wins || a.games - b.games || a.p.name.localeCompare(b.p.name));
+    if (!rows.length) return '';
+    return `<ol class="scores">${rows.map((r) => {
+      const rank = 1 + rows.filter((x) => x.wins > r.wins).length;
+      return `<li><span class="rank ${rank === 1 ? 'top' : ''}">${rank}</span><span class="pname">${esc(r.p.name)}${r.p.id === S.you ? ' <span class="tag you">toi</span>' : ''}</span>${highlight.includes(r.p.id) ? '<span class="plus">+1</span>' : ''}<b>${r.wins}</b><span class="muted small">/ ${r.games}</span></li>`;
+    }).join('')}</ol>`;
+  }
+
+  function voiceBlock() {
+    if (!voice.supported) return '<p class="muted small">La voix n\'est pas disponible dans ce navigateur : ouvre le lien dans Chrome ou Safari.</p>';
+    const on = voice.enabled();
+    return `<div class="row"><button class="btn ${on ? '' : 'ghost'} grow" data-act="voiceToggle" aria-pressed="${on}">${on ? 'Activé sur ce téléphone' : 'Désactivé sur ce téléphone'}</button>
+      <button class="btn ghost" data-act="voiceTest">Tester</button></div>`;
+  }
+
+  // Annonces à voix haute, une seule fois par phase.
+  function narrate() {
+    const g = S?.game;
+    if (!g) return;
+    const key = `${S.phase}:${S.phaseStartedAt}`;
+    if (S.phase === 'night') {
+      const n = g.night;
+      if (!n.role) return voice.once(key, 'La nuit tombe sur le village. Tout le monde ferme les yeux.');
+      const prev = n.index > 0 ? `${SLEEP[g.steps[n.index - 1]]} ` : '';
+      return voice.once(key, `${prev}${WAKE[n.role]}.`);
+    }
+    if (S.phase === 'day') {
+      const last = g.steps.length ? `${SLEEP[g.steps[g.steps.length - 1]]} ` : '';
+      return voice.once(key, `${last}Le jour se lève, tout le monde ouvre les yeux ! Vous avez ${S.settings.discussionSec / 60} minutes pour démasquer les loups.`);
+    }
+    if (S.phase === 'vote') return voice.once(key, 'Le débat est terminé. À vous de voter !');
+    if (S.phase === 'results') {
+      const r = g.result;
+      const teams = ['village', 'loups', 'tanneur'].filter((t) => r.teams[t]);
+      const head = teams.length ? `Victoire ${teams.map((t) => WIN_SAY[t]).join(' et ')} !` : 'Personne ne gagne !';
+      const dead = r.dead.map((id) => nameOf(id));
+      const deaths = dead.length ? `${dead.join(' et ')} ${dead.length > 1 ? 'sont morts' : 'est mort'}.` : "Personne n'est mort.";
+      return voice.once(key, `${head} ${deaths}`);
+    }
+    return undefined;
+  }
+
   function spectatorNote() {
     return '<p class="waiting">Tu regardes cette partie. Tu joueras à la prochaine.</p>';
   }
@@ -250,6 +354,7 @@
       <p class="kicker">${n.role ? `Réveil ${n.index + 1} sur ${n.total}` : 'La nuit'}</p>
       <h2>${n.role ? WAKE[n.role] : 'La nuit tombe'}</h2>
       ${timerBar()}
+      ${voice.supported && voice.enabled() ? '<p class="muted small">Narration à voix haute sur ce téléphone.</p>' : ''}
       <div class="nbody">${body}</div>
     </section>`;
   }
@@ -358,6 +463,7 @@
         <p>${r.dead.length ? `${r.dead.length > 1 ? 'Morts' : 'Mort'} : ${deadNames}` : "Personne n'est mort."}</p>
       </div>
       ${isHost() ? '<button class="btn block" data-act="reset">Nouvelle partie</button>' : '<p class="waiting">L\'hôte peut relancer une partie.</p>'}
+      <div class="section"><div class="spread"><h3>Classement de la soirée</h3><span class="muted small">victoires / parties</span></div>${scoreboard(r.winners)}</div>
       <div class="section"><h3>Les cartes</h3><p class="muted small">Carte de départ → carte finale.</p><ul class="rvlist">${rows}</ul></div>
       <div class="section"><h3>Le centre</h3><div class="centers">${centers}</div></div>
       <div class="section"><h3>Ce qui s'est passé cette nuit</h3><ol class="log">${r.log.map((t) => `<li>${frText(t)}</li>`).join('') || '<li>Une nuit bien calme.</li>'}</ol></div>
@@ -397,6 +503,7 @@
     const list = [...META.night, ...META.order.filter((r) => !META.night.includes(r))].filter((r) => inPlay.includes(r));
     sheetEl.innerHTML = `<div class="sheet-body" role="dialog" aria-modal="true" aria-labelledby="sheet-t">
       <div class="spread"><h2 id="sheet-t">Les rôles</h2><button class="btn ghost small" data-act="closeSheet">Fermer</button></div>
+      ${S ? `<div class="setting"><span>Narrateur vocal</span>${voiceBlock()}</div>` : ''}
       <p class="muted small">${S?.game ? 'Ceux de cette partie, ' : ''}dans l'ordre de réveil.</p>
       <ul class="sheet-list">${list.map((r) => `<li data-team="${role(r).team}">${icon(r)}<div><b>${esc(role(r).name)}</b><p>${esc(role(r).desc)}</p></div></li>`).join('')}</ul>
       ${rulesBlock(true)}</div>`;
@@ -423,6 +530,10 @@
       }
     }
     for (const el of app.querySelectorAll('[data-left]')) el.textContent = fmt(Math.max(0, Number(el.dataset.left) - now));
+    if (S?.phase === 'day' && S.phaseEndsAt) {
+      const left = S.phaseEndsAt - now;
+      if (left <= 30000 && left > 20000) voice.once(`warn:${S.phaseStartedAt}`, 'Plus que trente secondes de débat !');
+    }
   }
   setInterval(tick, 250);
 
@@ -550,6 +661,18 @@
     vote: (b) => send('vote:cast', { playerId: b.dataset.id }),
     closeVote: () => send('vote:close'),
     reset: () => send('game:reset'),
+    resetScores: () => send('scores:reset'),
+    voiceToggle: () => {
+      voice.set(!voice.enabled());
+      voice.unlocked = false;
+      voice.unlock();
+      render();
+    },
+    voiceTest: () => {
+      if (!voice.enabled()) voice.set(true);
+      voice.speak('Bienvenue à Minuit au Village. La nuit va bientôt tomber.');
+      render();
+    },
   };
 
   app.addEventListener('click', (e) => {
@@ -565,7 +688,10 @@
     else doCreate();
   });
   sheetEl.addEventListener('click', (e) => {
-    if (e.target === sheetEl || e.target.closest('[data-act=closeSheet]')) closeSheet();
+    if (e.target === sheetEl || e.target.closest('[data-act=closeSheet]')) return closeSheet();
+    const b = e.target.closest('[data-act=voiceToggle], [data-act=voiceTest]');
+    if (b) handlers[b.dataset.act](b);
+    return undefined;
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ui.sheet) closeSheet(); });
 
@@ -579,6 +705,7 @@
     } catch { /* refusé : sans gravité */ }
   }
   document.addEventListener('click', keepAwake);
+  document.addEventListener('click', () => voice.unlock(), true);
   document.addEventListener('visibilitychange', keepAwake);
 
   // ---------- temps réel ----------
@@ -612,6 +739,7 @@
       if (st.game?.me && st.game.night?.role === st.game.me.role) navigator.vibrate?.([120, 80, 120]);
     }
     render();
+    narrate();
   });
 
   socket.on('kicked', () => {

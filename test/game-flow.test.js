@@ -125,9 +125,18 @@ test('une partie complète à 4 joueurs', async (t) => {
   assert.equal(r.tally[danId], 3);
   assert.ok(r.log.length > 0, 'le récit de la nuit est révélé');
 
-  // Retour au salon
+  // Classement de la soirée : chaque joueur a 1 partie, les gagnants 1 victoire
+  for (const c2 of r.cards) {
+    assert.deepEqual(end.scores[c2.id], { wins: r.winners.includes(c2.id) ? 1 : 0, games: 1 });
+  }
+
+  // Retour au salon : le classement est conservé, puis remis à zéro par l'hôte seulement
   await call(a, 'game:reset');
-  await waitFor(d, (s) => s.phase === 'lobby' && s.game === null, 'retour salon');
+  const back2 = await waitFor(d, (s) => s.phase === 'lobby' && s.game === null, 'retour salon');
+  assert.equal(Object.keys(back2.scores).length, 4);
+  assert.equal((await call(b2, 'scores:reset')).error.code, 'NOT_HOST');
+  assert.equal((await call(a, 'scores:reset')).ok, true);
+  await waitFor(d, (s) => Object.keys(s.scores).length === 0, 'scores remis à zéro');
 
   assert.deepEqual(logs.filter((l) => l.level === 'error'), [], 'aucune erreur serveur');
   assert.ok(logs.some((l) => l.msg === 'game.finished'), 'événement métier journalisé');
