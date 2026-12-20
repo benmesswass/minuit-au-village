@@ -6,7 +6,9 @@
   const toastEl = document.getElementById('toast');
   const sheetEl = document.getElementById('sheet');
   const connEl = document.getElementById('conn');
-  const socket = io({ transports: ['websocket', 'polling'] });
+  // Transports par défaut (HTTP d'abord, puis passage en WebSocket si le réseau le permet) :
+  // fonctionne aussi derrière les proxys et réseaux mobiles qui bloquent les WebSockets.
+  const socket = io();
 
   let META = null; // rôles servis par /api/roles
   let S = null; // dernière vue reçue du serveur (null = pas dans une partie)
