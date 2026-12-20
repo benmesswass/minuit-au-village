@@ -230,3 +230,6 @@ input[type=text]:focus { border-color: var(--moon); outline: none; }
   visibility: hidden;
 }
 #toast.show { transform: translate(-50%, 0); visibility: visible; }
+
+.foot { margin-top: 22px; font-size: 13px; color: var(--muted); text-align: center; line-height: 1.8; }
+.foot a { color: var(--moon); }
