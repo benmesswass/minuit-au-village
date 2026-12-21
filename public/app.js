@@ -28,6 +28,78 @@
   };
 
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  // ---------- boucle virale : analytics, WhatsApp, QR code, autres jeux ----------
+  const GAME_SLUG = 'minuit-au-village';
+  const SITE_URL = 'https://minuitauvillage.onrender.com';
+  const OTHER_GAMES = [{"slug": "agents-doubles", "name": "Agents Doubles", "url": "https://agentsdoubles.onrender.com"}, {"slug": "coup-de-crayon", "name": "Coup de Crayon", "url": "https://coupdecrayon.onrender.com"}, {"slug": "meche-courte", "name": "Mèche Courte", "url": "https://mechecourte.onrender.com"}];
+  const track = (name, params = {}) => {
+    try { window.trackEvent?.(name, { game: GAME_SLUG, ...params }); } catch { /* analytics optionnel */ }
+  };
+  const inviteUrl = () => `${location.origin}/r/${S.code}`;
+  const waUrl = (text) => `https://wa.me/?text=${encodeURIComponent(text)}`;
+  const VIRAL_TEXTS = { inviteWhats: "Inviter sur WhatsApp", qrCaption: "Ou fais scanner ce QR code par tes amis.", shareWhats: "Partager sur WhatsApp", otherGames: "Rejouer à un autre jeu", hub: "Tous les jeux du Salon", waInvite: "Rejoins ma partie de loup-garou (code {c}) :", waResult: "On vient de finir une partie de Minuit au Village entre amis ! À toi de jouer :" };
+  const viralText = (k) => (VIRAL_TEXTS[k] || k).replace('{c}', S?.code || '');
+  // QR code d'invitation généré sur l'appareil (qrcode-generator vendored dans
+  // public/qrcode.js, aucune API externe) : à montrer à la tablée.
+  let qrCache = { code: null, svg: '' };
+  function qrSvg() {
+    if (qrCache.code === S.code) return qrCache.svg;
+    let svg = '';
+    try {
+      const qr = window.qrcode(0, 'M');
+      qr.addData(inviteUrl());
+      qr.make();
+      const n = qr.getModuleCount();
+      const m = 2; // marge blanche (zone de silence) en modules
+      const size = n + m * 2;
+      let d = '';
+      for (let r = 0; r < n; r++) {
+        let c = 0;
+        while (c < n) {
+          if (qr.isDark(r, c)) {
+            let w = 1;
+            while (c + w < n && qr.isDark(r, c + w)) w++;
+            d += `M${c + m} ${r + m}h${w}v1h-${w}z`;
+            c += w;
+          } else c++;
+        }
+      }
+      svg = `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="QR code d'invitation"><rect width="${size}" height="${size}" fill="#fff"/><path d="${d}" fill="#111"/></svg>`;
+    } catch { svg = ''; }
+    qrCache = { code: S.code, svg };
+    return svg;
+  }
+  function inviteExtras() {
+    const qr = qrSvg();
+    return `<a class="btn block wa" href="${waUrl(`${viralText('waInvite')} ${inviteUrl()}`)}" target="_blank" rel="noopener" data-wa="lobby">${viralText('inviteWhats')}</a>
+      ${qr ? `<div class="qr">${qr}</div><p class="muted small">${viralText('qrCaption')}</p>` : ''}`;
+  }
+  function resultExtras() {
+    const utm = 'utm_source=jeu&utm_medium=resultat&utm_campaign=cross-sell';
+    const links = OTHER_GAMES.map((g) => `<a class="btn ghost block" href="${g.url}/?${utm}" data-other-game="${esc(g.slug)}">${esc(g.name)}</a>`).join('');
+    return `<div class="cross-sell">
+      <a class="btn block wa" href="${waUrl(`${viralText('waResult')} ${SITE_URL}/?${utm}`)}" target="_blank" rel="noopener" data-wa="result">${viralText('shareWhats')}</a>
+      <h3>${viralText('otherGames')}</h3>
+      ${links}
+      <a class="btn ghost block" href="https://salondesjeux.onrender.com/?${utm}" data-other-game="hub">${viralText('hub')}</a>
+    </div>`;
+  }
+  // Transitions de partie -> événements analytics (une fois par transition).
+  function trackPhase(prev, st) {
+    if (!prev || !st) return;
+    const players = st.players.filter((p) => !p.spectator && !p.left).length;
+    if (prev.phase === 'lobby' && st.phase !== 'lobby') track('game_started', { players });
+    if (prev.phase !== 'results' && st.phase === 'results') track('game_finished', { players });
+  }
+  document.addEventListener('click', (e) => {
+    const wa = e.target.closest?.('[data-wa]');
+    if (wa) track('invite_shared', { method: 'whatsapp', from: wa.dataset.wa });
+    const other = e.target.closest?.('[data-other-game]');
+    if (other) track('other_game_click', { target: other.dataset.otherGame });
+  });
+  if (PATH_CODE && session.get()?.code !== PATH_CODE) track('invite_landed');
+
   const frText = (s) => esc(String(s).replace(/ ([:;!?])/g, '\u00a0$1'));
   const role = (r) => META.roles[r] || { name: r, team: 'village', desc: '' };
   const me = () => S.players.find((p) => p.id === S.you);
@@ -223,6 +295,7 @@
         <p class="muted">Code de la partie</p>
         <div class="big-code">${esc(S.code)}</div>
         <button class="btn block" data-act="share">Inviter des joueurs</button>
+        ${inviteExtras()}
       </div>
       <div class="section">
         <div class="spread"><h3>Joueurs</h3><span class="muted">${n} / ${META.maxPlayers}</span></div>
@@ -479,6 +552,7 @@
         <p>${r.dead.length ? `${r.dead.length > 1 ? 'Morts' : 'Mort'} : ${deadNames}` : "Personne n'est mort."}</p>
       </div>
       ${isHost() ? '<button class="btn block" data-act="reset">Nouvelle partie</button>' : '<p class="waiting">L\'hôte peut relancer une partie.</p>'}
+      ${resultExtras()}
       <div class="section"><div class="spread"><h3>Classement de la soirée</h3><span class="muted small">victoires / parties</span></div>${scoreboard(r.winners)}</div>
       <div class="section"><h3>Les cartes</h3><p class="muted small">Carte de départ → carte finale.</p><ul class="rvlist">${rows}</ul></div>
       <div class="section"><h3>Le centre</h3><div class="centers">${centers}</div></div>
@@ -571,7 +645,7 @@
     const name = readName();
     if (!name) return;
     const r = await send('room:create', { name });
-    if (r.ok) enterRoom(r, name);
+    if (r.ok) { enterRoom(r, name); track('room_created'); }
   }
 
   async function doJoin(codeArg) {
@@ -581,7 +655,7 @@
     if (!/^[A-Z]{4}$/.test(code)) return toast('Entre le code à 4 lettres.');
     const s = session.get();
     const r = await send('room:join', { code, name, token: s?.code === code ? s.token : undefined });
-    if (r.ok) enterRoom(r, name);
+    if (r.ok) { enterRoom(r, name); track('player_joined', { via: codeArg ? 'invite' : 'code' }); }
   }
 
   async function rejoin(s, quiet) {
@@ -605,14 +679,19 @@
   }
 
   async function share() {
-    const url = `${location.origin}/r/${S.code}`;
+    const url = inviteUrl();
     try {
-      if (navigator.share) return await navigator.share({ title: 'Minuit au Village', text: `Rejoins ma partie de loup-garou (code ${S.code})`, url });
+      if (navigator.share) {
+        await navigator.share({ title: 'Minuit au Village', text: `Rejoins ma partie de loup-garou (code ${S.code})`, url });
+        track('invite_shared', { method: 'share' });
+        return;
+      }
     } catch (e) {
       if (e.name === 'AbortError') return;
     }
     try {
       await navigator.clipboard.writeText(url);
+      track('invite_shared', { method: 'copy' });
       toast('Lien copié !');
     } catch {
       toast(url);
@@ -747,6 +826,7 @@
     clockOffset = st.now - Date.now();
     const prev = S;
     S = st;
+    trackPhase(prev, st);
     if (!prev || prev.phase !== st.phase) {
       ui.shown = false;
       ui.seen = false;
